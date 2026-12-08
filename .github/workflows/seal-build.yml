@@ -1,0 +1,61 @@
+name: seal-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "mocha --grep pattern selecting the tests to run (empty = full suite)"
+        required: false
+        default: ""
+
+jobs:
+  test:
+    name: test (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 16 is the floor of upstream's CircleCI matrix (16.20 .. 20.7). Node 12
+        # (engines.node floor) cannot load the TypeScript 5.2 / ts-node test
+        # toolchain (SyntaxError on '?.' in typescript.js), so it is not a leg.
+        node: ["20", "16"]
+    steps:
+      - uses: actions/checkout@v4
+      # Install and compile with Node 20 (the release toolchain, lockfileVersion 3);
+      # the Node 16 leg then runs the suite on the oldest runtime upstream CI tested.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Switch to test runtime
+        if: matrix.node != '20'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Test
+        run: |
+          node --version
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            npx mocha --grep "${{ inputs.test-filter }}"
+          else
+            npx mocha
+          fi
+      - name: Pack
+        if: matrix.node == '20'
+        run: |
+          npm i -g npm@10.1.0
+          npm --version
+          npm pack
+      - name: Upload package
+        if: matrix.node == '20'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ip-address-tgz
+          path: ip-address-*.tgz
+          if-no-files-found: error
